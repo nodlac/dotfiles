@@ -93,13 +93,31 @@ class SetupTests(unittest.TestCase):
             target = self.repo / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / name, target)
-        for name in ['config/shared', 'machines', 'platform/packages']:
+        for name in ['config/shared', 'machines', 'platform/packages', 'tools/daily-sync']:
             shutil.copytree(ROOT / name, self.repo / name)
         self.env = dict(BASE_ENV, HOME=str(self.home), ZDOTDIR=str(self.home))
         result = run([GIT, 'init', '-q', str(self.repo)], self.env)
         self.assertEqual(result.returncode, 0, result.stderr)
         # Setup flow uses a stub; actual detection has its own fixture tests below.
         self.fake_platform()
+
+    def test_daily_sync_opt_in_links_code_not_state_or_services(self):
+        extension = self.home / '.pi/agent/extensions/sync.ts'
+        timer = self.home / '.config/systemd/user/sync-watchdog.timer'
+        state = self.home / '.local/state/sync-mvp'
+        self.setup()
+        self.assertFalse(extension.exists())
+        before = snapshot(self.home)
+        self.setup('--link-daily-sync', '--dry-run')
+        self.assertEqual(before, snapshot(self.home))
+        self.setup('--link-daily-sync')
+        self.assertEqual(extension.resolve(), self.repo / 'tools/daily-sync/sync.ts')
+        self.assertEqual(timer.resolve(), self.repo / 'tools/daily-sync/sync-watchdog.timer')
+        self.assertEqual((self.home / 'projects/sync-mvp/core.py').resolve(), self.repo / 'tools/daily-sync/core.py')
+        self.assertFalse((timer.parent / 'timers.target.wants' / timer.name).exists())
+        self.assertFalse(state.exists())
+        self.setup()
+        self.assertIn('--link-daily-sync', (self.home / '.local/state/dotfiles/setup-args').read_text())
 
     def fake_platform(self, os_name='linux', distro='ubuntu', wsl='none'):
         (self.repo / 'platform/detect.sh').write_text(

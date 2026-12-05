@@ -1,0 +1,8 @@
+[Unit]
+Description=Sync deterministic health and notes check (no model calls)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/projects/sync-mvp/core.py watchdog
+WorkingDirectory=%h/projects/sync-mvp
+UMask=0077

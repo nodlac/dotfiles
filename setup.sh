@@ -24,11 +24,12 @@ usage() {
         '  --install-plugins     Opt-in plugin clones; never pulls existing checkouts' \
         '  --install-infisical   Install pinned Infisical CLI into ~/.local/bin' \
         '  --link-nvim           Opt-in existing nvim config (requires nvim >= 0.10)' \
+        '  --link-daily-sync     Opt-in Pi Sync files and inactive Linux user timer links' \
         '  --detect              Print detection and exit without changing anything' \
         '  --help                Show help'
 }
 dry_run=no replace=no machine=generic profile=headless
-packages_requested=no plugins_requested=no nvim_requested=no infisical_requested=no
+packages_requested=no plugins_requested=no nvim_requested=no infisical_requested=no sync_requested=no
 work_os= profile_explicit=no detect_only=no
 helpers_requested=ask system_requested=no
 desktop=i3 desktop_explicit=no theme_profile=auto theme_explicit=no
@@ -44,6 +45,7 @@ while [ "$#" -gt 0 ]; do
         --install-plugins) plugins_requested=yes ;;
         --install-infisical) infisical_requested=yes ;;
         --link-nvim) nvim_requested=yes ;;
+        --link-daily-sync) sync_requested=yes ;;
         --detect) detect_only=yes ;;
         --machine|--profile|--confirm-work-os|--desktop|--theme-profile)
             [ "$#" -ge 2 ] || fail "Missing value for $1"
@@ -141,6 +143,17 @@ fi
 if [ "$nvim_requested" = yes ]; then
     add_link "$ROOT/.config/nvim" "$HOME/.config/nvim"
 fi
+if [ "$sync_requested" = yes ]; then
+    [ "$DF_OS:$DF_WSL" = linux:none ] || fail '--link-daily-sync requires native Linux with a systemd user manager'
+    sync_dir="$ROOT/tools/daily-sync"
+    for file in core.py launch.sh sync.ts; do
+        add_link "$sync_dir/$file" "$HOME/projects/sync-mvp/$file"
+    done
+    add_link "$sync_dir/sync.ts" "$HOME/.pi/agent/extensions/sync.ts"
+    for unit in sync-watchdog.service sync-watchdog.timer; do
+        add_link "$sync_dir/$unit" "$HOME/.config/systemd/user/$unit"
+    done
+fi
 # Preflight every source and conflict before performing any setup changes.
 link_status=0
 preflight_links || link_status=$?
@@ -170,6 +183,11 @@ fi
 # Record this machine's identity so `dtf pull` can re-preview the same plan.
 # One-time decisions (--replace, installs) are deliberately not recorded.
 setup_args="--machine $machine --profile $profile${work_os:+ --confirm-work-os $work_os}"
+# Preserve an existing explicit Daily Sync opt-in on unrelated setup reruns.
+if [ "$sync_requested" = yes ] || { [ -L "$HOME/.pi/agent/extensions/sync.ts" ] &&
+    [ "$(readlink "$HOME/.pi/agent/extensions/sync.ts")" = "$ROOT/tools/daily-sync/sync.ts" ]; }; then
+    setup_args="$setup_args --link-daily-sync"
+fi
 args_file="$HOME/.local/state/dotfiles/setup-args"
 if [ ! -f "$args_file" ] || [ "$(cat "$args_file")" != "$setup_args" ]; then
     mkdir -p "${args_file%/*}"

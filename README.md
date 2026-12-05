@@ -110,6 +110,10 @@ Use `--profile desktop` explicitly for supported desktop config/packages.
 Neovim >= 0.10 and may install its own plugins when first opened. Ubuntu's packaged
 Neovim may be too old: see [feature inventory](docs/FEATURE_PARITY.md).
 
+`--link-daily-sync` opts into the Pi `/sync` and `/daily-sync` aliases and
+links the Linux user watchdog units without enabling them. See
+[Daily Sync setup](tools/daily-sync/README.md) for activation and migration.
+
 ## Ember desktop theme (Arch / EndeavourOS, opt-in)
 
 The default Linux desktop remains i3. Ember is the separate, explicit Hyprland
