@@ -2,6 +2,7 @@
 """Local, deterministic Sync control plane. No shell dispatch or model polling."""
 import argparse
 import contextlib
+from datetime import datetime, timedelta
 import hashlib
 import json
 import os
@@ -11,6 +12,7 @@ import shutil
 import sqlite3
 import subprocess
 import time
+from zoneinfo import ZoneInfo
 
 # Retain the installed runtime directory when this file is linked from dotfiles.
 ROOT = Path(__file__).absolute().parent
@@ -40,6 +42,9 @@ def connect():
     CREATE TABLE IF NOT EXISTS seen (path TEXT PRIMARY KEY, digest TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS note_cache (path TEXT PRIMARY KEY, stamp TEXT NOT NULL, text TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS inbox_reviews (
+      id TEXT PRIMARY KEY, agent TEXT NOT NULL, item TEXT NOT NULL, feedback TEXT NOT NULL, reviewed_at REAL NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS standup_decisions (
       id TEXT PRIMARY KEY, agent TEXT NOT NULL, item TEXT NOT NULL, feedback TEXT NOT NULL, reviewed_at REAL NOT NULL
     );
     ''')
@@ -300,10 +305,73 @@ def review_item(id, feedback=''):
     return {'saved': True}
 
 
+def standup():
+    """Bounded, read-only manual agenda; no model or raw voice transcript ingestion."""
+    with transaction() as db:
+        owners, missing = pending_inbox(db)
+        rows = db.execute('SELECT * FROM agents ORDER BY id LIMIT 100').fetchall()
+        assignments = db.execute('''SELECT id,agent,status,updated,result FROM assignments
+            WHERE status NOT IN ('completed','failed') OR updated > ?
+            ORDER BY CASE status WHEN 'blocked' THEN 0 WHEN 'delivery_reserved' THEN 1
+            WHEN 'delivered' THEN 2 WHEN 'queued' THEN 3 ELSE 4 END, updated DESC LIMIT 8''',
+            (time.time() - 7 * 86400,)).fetchall()
+        projects = []
+        for a in rows:
+            text, absent = cached_note(db, a['note'])
+            # Only use project progress that was actually reported, not starter placeholders.
+            updates = [l.strip() for l in text.splitlines() if l.strip().startswith(('- ', '* '))]
+            if not absent and updates:
+                projects.append({'id': 'note:' + a['id'], 'agent': a['id'], 'kind': 'Project update',
+                                 'note': a['note'], 'health': 'live' if live(a) else 'stale',
+                                 'text': '\n'.join(updates[-3:])[:550]})
+        voice_text, voice_missing = cached_note(db, 'inbox/voice.md')
+    work = [{'id': 'work:' + a['id'], 'agent': a['agent'], 'kind': 'Assignment',
+             'text': f"{a['id']} — {a['status']}" + (': ' + a['result'][:500] if a['result'] else '')}
+            for a in assignments]
+    cutoff = (datetime.now(ZoneInfo('America/Denver')).date() - timedelta(days=3)).isoformat()
+    parts = re.split(r'^- (\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}) ## (.+)$', voice_text, flags=re.M)
+    voice = []
+    for day, clock, title, body in reversed(list(zip(parts[1::4], parts[2::4], parts[3::4], parts[4::4]))):
+        if day < cutoff or not body.strip() or 'check-in' in title.lower() or 'keepalive' in title.lower():
+            continue
+        excerpt = body.split('\n## ', 1)[0].strip()[:400]
+        digest = hashlib.sha256(json.dumps([day, clock, title, excerpt]).encode()).hexdigest()
+        voice.append({'id': 'voice:' + digest, 'agent': 'voice-inbox', 'kind': 'Unreconciled voice note',
+                      'note': 'inbox/voice.md', 'text': f'{day} {clock} — {title[:160]}\n{excerpt}'})
+        if len(voice) >= 4:
+            break
+    agenda = owners[:12] + work + voice + projects[:6]
+    for item in agenda:
+        item['text'] = ''.join(c for c in item['text'] if c == '\n' or c.isprintable())
+    return {'items': agenda[:20], 'remaining_owner_items': max(0, len(owners) - 12),
+            'coverage': {'enrolled': len(rows), 'live': sum(live(a) for a in rows),
+                         'missing_or_empty_notes': missing, 'calendars': 'not connected',
+                         'voice_inbox': 'unavailable' if voice_missing else 'recent excerpts only; pickup not verified',
+                         'other_hosts': 'not checked'}}
+
+
+def standup_record(id, feedback):
+    if not isinstance(feedback, str) or not feedback.strip() or len(feedback) > 2000:
+        raise ValueError('a review note must be 1–2,000 characters')
+    item = next((i for i in standup()['items'] if i['id'] == id), None)
+    if not item:
+        raise ValueError('this item changed since it was opened; start a fresh sync')
+    if re.fullmatch(r'[a-f0-9]{64}', id):
+        return review_item(id, feedback)
+    now = time.time()
+    record_id = hashlib.sha256(json.dumps([id, item['text'], feedback]).encode()).hexdigest()
+    with transaction() as db:
+        db.execute('INSERT OR IGNORE INTO standup_decisions VALUES (?,?,?,?,?)',
+                   (record_id, item['agent'], item['text'], feedback, now))
+    return {'saved': True}
+
+
 def decisions():
     with transaction() as db:
-        return {'reviews': [dict(r) for r in db.execute(
-            'SELECT agent,item,feedback,reviewed_at FROM inbox_reviews ORDER BY reviewed_at DESC LIMIT 20')]}
+        return {'reviews': [dict(r) for r in db.execute('''
+            SELECT agent,item,feedback,reviewed_at FROM inbox_reviews
+            UNION ALL SELECT agent,item,feedback,reviewed_at FROM standup_decisions
+            ORDER BY reviewed_at DESC LIMIT 20''')]}
 
 
 def checkpoint():
@@ -360,7 +428,7 @@ def watchdog():
 
 def main():
     parser = argparse.ArgumentParser()
-    actions = ('review', 'enroll', 'heartbeat', 'claim', 'report', 'dispatch', 'checkpoint', 'watchdog', 'inbox', 'review_item', 'decisions')
+    actions = ('review', 'enroll', 'heartbeat', 'claim', 'report', 'dispatch', 'checkpoint', 'watchdog', 'inbox', 'review_item', 'decisions', 'standup', 'standup_record')
     parser.add_argument('action', choices=actions)
     parser.add_argument('payload', nargs='?', default='{}')
     args = parser.parse_args()

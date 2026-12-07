@@ -22,5 +22,5 @@ if not p.exists():
     tmp.replace(p)
 PY
 exec "$HOME/.pi/agent/bin/pi" --offline --no-extensions --extension ./sync.ts \
-  --no-mcp --no-skills --no-prompt-templates --no-context-files --no-tools \
+  --no-mcp --no-skills --no-prompt-templates --no-context-files --no-builtin-tools \
   --session-dir "$SYNC_STATE_DIR/sessions" --session "$session_file" --name Sync

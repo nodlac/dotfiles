@@ -9,7 +9,9 @@ On native Linux with a systemd user manager, Python 3, tmux, `flock`, and Pi 1.7
 
 Pass your normal `--machine` and `--profile` flags if applicable. For existing installs, inspect the dry-run conflicts first; the normal `--replace` flow backs up existing files. The links retain the installed runtime path `~/projects/sync-mvp` so an existing controller can keep its working directory and saved session. The launcher expects Pi at `~/.pi/agent/bin/pi`.
 
-Run `/reload` in an already-open Pi session to pick up both aliases. `/sync` and `/daily-sync` show one review item at a time in the conversation. Both accept `done`, `skip`, `note <text>`, `restart`, `status`, and `decisions`. Reviewing an item does not dispatch work.
+Run `/reload` in an already-open Pi session to pick up both aliases (an older dedicated controller started with `--no-tools` needs to be relaunched). `/sync` and `/daily-sync` start the same plain-chat standup using your selected model. Ask follow-up questions, say “next item,” or say “record this decision: …”. Say “end sync” to return to normal chat. Each run starts with fresh conversation context and a capped local agenda; the first item comes from reported owner actions, then Sync assignment evidence, recent unverified voice handoffs, and project notes. No calendars or remote-host data are fetched by the command.
+
+Explicitly requested review notes are saved locally and readable in `/sync decisions`. Reviewing or recording never dispatches work. Dispatch remains a separate explicit `/sync dispatch` command. `/sync inbox` and `/sync status` remain model-free. Manual standup model usage is logged separately in `~/.local/state/sync-mvp/standup-usage.jsonl`; the ≤5% coordination budget is not yet verified.
 
 ## Activate the watchdog separately
 
