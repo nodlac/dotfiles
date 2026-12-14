@@ -52,6 +52,7 @@ alias python=python3
 alias tm='tmux attach-session'
 alias tmux-start='tmux new-session -A -s notes'
 alias settings='tmux new-session -A -s settings'
+alias cc='claude'
 dotfiles-setup() { bash "$DOTFILES_ROOT/setup.sh" "$@"; }
 PS1='%F{green}%m%f %F{blue}%~%f $ '
 
