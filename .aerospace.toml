@@ -30,6 +30,7 @@ if.app-name-regex-substring = 'scrcpy'
 run = 'layout floating'
 
 [mode.main.binding]
+    alt-enter = '''exec-and-forget osascript -e 'tell application "Ghostty" to new window' -e 'tell application "Ghostty" to activate''''
     # i3: $mod+q
     alt-q = 'close'
 
