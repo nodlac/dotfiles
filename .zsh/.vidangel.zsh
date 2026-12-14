@@ -557,30 +557,24 @@ vidangel-prep-backend() {
     (
         cd "$root" || exit 1
 
-        # Worktrees start without a .venv (gitignored, not carried over). Build one
-        # with 'uv sync' so this branch's exact deps are installed. We don't copy the
-        # main repo's .venv: venvs aren't relocatable (absolute paths in pyvenv.cfg /
-        # bin shebangs / activate), and uv's global cache makes a fresh sync fast.
+        # Symlink, not copy: venvs aren't relocatable, but a link keeps main's
+        # absolute paths valid. Branch needs different deps → rm the link, re-prep.
+        local main=$HOME/vidangel-repo/vidangel-backend f
+        if [[ $PWD != $main ]]; then
+            for f in .venv .env .env.local; do
+                [[ -e $f || ! -e $main/$f ]] && continue
+                ln -s "$main/$f" "$f" && echo "  Linked $f from main repo"
+            done
+        fi
+
         if [[ ! -f .venv/bin/activate ]]; then
-            echo "  No .venv in worktree — creating with uv sync..."
-            # Remove any partial venv from a previous failed sync so we start clean,
-            # and tear it down again if this sync fails (a half-built venv would
-            # otherwise pass the activate check above on the next run).
+            echo "  No .venv — creating with uv sync..."
+            # A half-built venv would otherwise pass the activate check next run.
             rm -rf .venv
             _va_uv_sync || { echo "  uv sync failed."; rm -rf .venv; exit 1; }
         fi
 
-        # Only render when missing: re-rendering would hit vault once per worktree
-        # and write through .env symlinks into the main repo's copy. switch-backend
-        # still re-renders on every switch via _va_boot.
         [[ -e .env ]] || _va_ensure_env || exit 1
-
-        # .env.local is hand-kept local overrides, not rendered — share the main
-        # repo's so every worktree runs with the same overrides.
-        local main=$HOME/vidangel-repo/vidangel-backend
-        if [[ ! -e .env.local && -f $main/.env.local && $PWD != $main ]]; then
-            ln -s "$main/.env.local" .env.local && echo "  Linked .env.local from main repo"
-        fi
     )
 }
 
