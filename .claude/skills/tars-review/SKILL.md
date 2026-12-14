@@ -36,8 +36,10 @@ Input: `$ARGUMENTS`
    - **NECESSARY**: it happens and matters (give the proof: `path:line` trace, input → wrong output, or test output).
    - **UNSURE**: you couldn't prove it either way (say what's missing).
    - **NOT NECESSARY**: already handled, wrong premise, unreachable, or impact too small to justify the change (say why, with `path:line`).
-5. **Return** only:
-   - the result per MR: TARS's reviewer state, plus any verdict note, verbatim
-   - every finding, verbatim, with a link to the GitLab note TARS posted, followed by your verdict and its proof. NECESSARY first, then UNSURE, then NOT NECESSARY.
+5. **Return** two parts:
+   - **Summary**: one paragraph covering TARS's verdict per MR, finding counts by verdict, and the one thing most worth acting on. End it with a suggestion per MR: **Approve** (no NECESSARY findings) or **Wait** (name what must be fixed first).
+   - **Results**: the result per MR (TARS's reviewer state, plus any verdict note, verbatim), then only the findings worth bringing up: NECESSARY first, then UNSURE. Give each one verbatim, with a link to the GitLab note TARS posted, followed by your verdict and its proof. Leave out NOT NECESSARY findings, nits, and style or preference comments. Close with one line giving how many you dropped.
+
+   Start the return with this line for the caller: "Show the user only the Summary, then ask: walk through it with /learn, or see the full results?" The caller holds the Results until the user picks.
 
 Never edit or resolve TARS's GitLab notes. If TARS asks a question in a note, return the question instead of answering it.
