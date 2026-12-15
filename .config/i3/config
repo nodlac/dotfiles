@@ -634,9 +634,10 @@ exec_always --no-startup-id bash -c 'source ~/.env && [ "$KEYBOARD_TYPE" = "mac"
 #####################################
 # TMUX Workspaces (creates session if missing)
 #####################################
-bindsym Mod1+a exec --no-startup-id "i3-msg 'workspace 2:'; tmux has-session -t =agency-admin 2>/dev/null || tmux new-session -d -s agency-admin -c /home/behemoth/clients/client-dashboard; tmux switch-client -t agency-admin"
 bindsym $mod+s exec --no-startup-id "i3-msg 'workspace 2:'; tmux switch-client -t settings || tmux new-session -d -s settings && tmux switch-client -t settings"
 bindsym $mod+n exec --no-startup-id "i3-msg 'workspace 2:'; tmux switch-client -t notes || tmux new-session -d -s notes && tmux switch-client -t notes"
-bindsym $mod+a exec --no-startup-id "i3-msg 'workspace 2:'; tmux has-session -t =agency-admin 2>/dev/null || tmux new-session -d -s agency-admin -c /home/behemoth/clients/client-dashboard; tmux switch-client -t agency-admin"
+bindsym $mod+a exec --no-startup-id "i3-msg 'workspace 2:'; tmux switch-client -t agents || tmux new-session -d -s agents && tmux switch-client -t agents"
 bindsym $mod+p exec --no-startup-id "i3-msg 'workspace 2:'; tmux switch-client -t callisto || tmux new-session -d -s callisto && tmux switch-client -t callisto
-bindsym $mod+y exec --no-startup-id "i3-msg 'workspace 2:'; tmux switch-client -t yerba-magic || tmux new-session -d -s yerba-mate && tmux switch-client -t yerba-mate"
+bindsym $mod+y exec --no-startup-id "i3-msg 'workspace 2:'; tmux switch-client -t client-yerba-magic || tmux new-session -d -s client-yerba-mate && tmux switch-client -t client-0yerba-mate"
+bindsym $mod+g exec --no-startup-id "i3-msg 'workspace 2:'; tmux switch-client -t client-math-games || tmux new-session -d -s client-math-games && tmux switch-client -t client-math-games"
+bindsym $mod+v exec --no-startup-id "i3-msg 'workspace 2:'; tmux switch-client -t client-vidangel || tmux new-session -d -s client-vidangel && tmux switch-client -t client-vidangel"
