@@ -53,6 +53,17 @@ alias tm='tmux attach-session'
 alias tmux-start='tmux new-session -A -s notes'
 alias settings='tmux new-session -A -s settings'
 alias cc='claude'
+# The sandbox makes the start folder writable, so starting in ~ opens the whole
+# home folder. Only bare launches prompt: scheduled agents pass a prompt arg.
+claude() {
+  if [[ $PWD == $HOME && $# -eq 0 ]]; then
+    local d
+    d=$( { print -l '(home)' scratch; cd ~ && fd -t d --max-depth 3 -E Library -E node_modules -E scratch; } | fzf --prompt='~/') || return 1
+    [[ $d == '(home)' ]] && d=~ || d=~/$d
+    cd "$d" || return 1
+  fi
+  command claude "$@"
+}
 dotfiles-setup() { bash "$DOTFILES_ROOT/setup.sh" "$@"; }
 PS1='%F{green}%m%f %F{blue}%~%f $ '
 
