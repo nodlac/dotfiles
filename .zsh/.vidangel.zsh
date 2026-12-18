@@ -3,25 +3,19 @@
 # Tardis Autocomplete
 ##########################################################
 #
-# Register before the shared shell runs compinit; a missing work checkout is OK.
-[[ ! -d "$HOME/vidangel-repo/tiny-tardis/.completions/zsh" ]] ||
-    fpath=( "$HOME/vidangel-repo/tiny-tardis/.completions/zsh" $fpath )
+fpath=( ~/vidangel-repo/tiny-tardis/.completions/zsh $fpath )
+autoload -U compinit; compinit
 
 ##########################################################
 # Internal helpers (idempotent building blocks)
 ##########################################################
 _va_ensure_colima() {
-    # Linux uses the native Docker daemon; Colima is a macOS implementation detail.
-    if [[ $OSTYPE != darwin* ]]; then
-        docker info >/dev/null 2>&1 || { echo 'Start the Docker daemon first.'; return 1; }
-        return 0
-    fi
     if colima status &>/dev/null; then
         echo "  Colima already running"
     else
         echo "  Starting Colima..."
-        # Let Colima choose defaults; larger machines can opt into more resources.
-        colima start --cpu "${VA_COLIMA_CPUS:-2}" --memory "${VA_COLIMA_MEMORY:-4}"
+        # Default 2G/2CPU VM starves postgres; sized for a 32G/10-core Mac.
+        colima start --cpu 6 --memory 12
     fi
 }
 
@@ -557,24 +551,30 @@ vidangel-prep-backend() {
     (
         cd "$root" || exit 1
 
-        # Symlink, not copy: venvs aren't relocatable, but a link keeps main's
-        # absolute paths valid. Branch needs different deps → rm the link, re-prep.
-        local main=$HOME/vidangel-repo/vidangel-backend f
-        if [[ $PWD != $main ]]; then
-            for f in .venv .env .env.local; do
-                [[ -e $f || ! -e $main/$f ]] && continue
-                ln -s "$main/$f" "$f" && echo "  Linked $f from main repo"
-            done
-        fi
-
+        # Worktrees start without a .venv (gitignored, not carried over). Build one
+        # with 'uv sync' so this branch's exact deps are installed. We don't copy the
+        # main repo's .venv: venvs aren't relocatable (absolute paths in pyvenv.cfg /
+        # bin shebangs / activate), and uv's global cache makes a fresh sync fast.
         if [[ ! -f .venv/bin/activate ]]; then
-            echo "  No .venv — creating with uv sync..."
-            # A half-built venv would otherwise pass the activate check next run.
+            echo "  No .venv in worktree — creating with uv sync..."
+            # Remove any partial venv from a previous failed sync so we start clean,
+            # and tear it down again if this sync fails (a half-built venv would
+            # otherwise pass the activate check above on the next run).
             rm -rf .venv
             _va_uv_sync || { echo "  uv sync failed."; rm -rf .venv; exit 1; }
         fi
 
+        # Only render when missing: re-rendering would hit vault once per worktree
+        # and write through .env symlinks into the main repo's copy. switch-backend
+        # still re-renders on every switch via _va_boot.
         [[ -e .env ]] || _va_ensure_env || exit 1
+
+        # .env.local is hand-kept local overrides, not rendered — share the main
+        # repo's so every worktree runs with the same overrides.
+        local main=$HOME/vidangel-repo/vidangel-backend
+        if [[ ! -e .env.local && -f $main/.env.local && $PWD != $main ]]; then
+            ln -s "$main/.env.local" .env.local && echo "  Linked .env.local from main repo"
+        fi
     )
 }
 
@@ -665,34 +665,18 @@ vidangel-celery-worker() {
 ##########################################################
 # Work exports
 ##########################################################
-if [[ $OSTYPE == darwin* ]]; then
-    if [[ -x /usr/libexec/java_home ]]; then
-        _va_java_home=$(/usr/libexec/java_home -v 17 2>/dev/null)
-        [[ -z $_va_java_home ]] || export JAVA_HOME=$_va_java_home
-        unset _va_java_home
-    fi
-    export ANDROID_HOME=${ANDROID_HOME:-$HOME/Library/Android/sdk}
-else
-    export ANDROID_HOME=${ANDROID_HOME:-$HOME/Android/Sdk}
-fi
+export JAVA_HOME=$(/usr/libexec/java_home -v 17)
+export ANDROID_HOME=$HOME/Library/Android/sdk
 export NVM_DIR="$HOME/.nvm"
 [ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"  # This loads nvm
-# Zsh completion is initialized once by the shared shell.
-export BIM_CONN="host='127.0.0.1' port=24601 dbname='vidangel' user='$BIM_USER' password='$BIM_PASS'"
-export FINNEGAN_CONN="host='127.0.0.1' port=24603 dbname='vidangel' user='$FINNEGAN_USER' password='$FINNEGAN_PASS'"
+[ -s "$NVM_DIR/bash_completion" ] && \. "$NVM_DIR/bash_completion"  # This loads nvm bash_completion
 
 ##########################################################
 # PATH extensions
 ##########################################################
-for _va_bin in "$ANDROID_HOME/platform-tools" "$ANDROID_HOME/emulator"; do
-    [[ ! -d $_va_bin ]] || path+=("$_va_bin")
-done
-if [[ $OSTYPE == darwin* ]]; then
-    for _va_bin in /opt/homebrew/opt/ruby/bin /usr/local/opt/ruby/bin; do
-        [[ ! -d $_va_bin ]] || path=("$_va_bin" $path)
-    done
-fi
-unset _va_bin
+export PATH=$PATH:$ANDROID_HOME/platform-tools
+export PATH="/opt/homebrew/opt/ruby/bin:$PATH"
+export PATH="$PATH:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools"
 
 ##########################################################
 # Work Alias
@@ -707,7 +691,5 @@ alias va-management='eva -i i-00d603407628a0d0e'
 # which would otherwise make zsh choke parsing the function definition below.
 unalias vault-refresh-token 2>/dev/null
 vault-refresh-token() { vault login -method=userpass username="$VAULT_USER" password="$VAULT_PASS"; }
-# Resolve credentials at invocation time, not during shell startup.
-p-bim() { pgcli -h localhost -p 24603 -d vidangel -u "$FINNEGAN_USER"; }
 alias p-finnegan=""
 
