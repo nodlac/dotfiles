@@ -35,6 +35,11 @@ class StandupTest(unittest.TestCase):
                     text = str(last.get('content', ''))
                     args = ({'action': 'record', 'note': 'Use Monday'} if 'record' in text.lower() else
                             {'action': 'next'} if 'next item' in text.lower() else {'action': 'read'})
+                    if 'list voice' in text:
+                        args = {'action': 'handoffs'}
+                    elif 'voice detail ' in text:
+                        key, offset = text.split('voice detail ')[1].split()[:2]
+                        args = {'action': 'handoff', 'handoff_id': key, 'offset': int(offset)}
                     finish = 'tool_calls'
                     delta = {'role': 'assistant', 'tool_calls': [{'index': 0, 'id': 'call_' + str(len(requests)),
                               'type': 'function', 'function': {'name': 'sync_item', 'arguments': json.dumps(args)}}]}
@@ -61,6 +66,17 @@ class StandupTest(unittest.TestCase):
             agent.mkdir()
             vault = temp / 'vault'
             vault.mkdir()
+            (vault / 'inbox').mkdir()
+            (vault / 'nodlac_notes').mkdir()
+            (vault / 'yerba-magic').mkdir()
+            (vault / 'inbox/voice.md').write_text(
+                '- 2026-12-17 17:28 ## Daily Sync handoff (ID: YM-20261217-COHORT-PORTFOLIO)\n'
+                '[first](../yerba-magic/a.md) [second](../yerba-magic/b.md)\n'
+                '- 2026-12-17 17:44 ## Daily Sync design review — DS-20261217-BOUNDARY\n'
+                '[security](../nodlac_notes/security.md)\n')
+            (vault / 'nodlac_notes/security.md').write_text('security evidence')
+            (vault / 'yerba-magic/a.md').write_text('first evidence' + 'a'*10000)
+            (vault / 'yerba-magic/b.md').write_text('second evidence')
             (vault / 'sample.md').write_text('## Needs your input\n- [P0] Confirm the date\n- [P1] Pick the next page\n')
             (agent / 'models.json').write_text(json.dumps({'providers': {'mock': {
                 'baseUrl': f'http://127.0.0.1:{server.server_port}/v1', 'api': 'openai-completions',
@@ -102,6 +118,19 @@ class StandupTest(unittest.TestCase):
                     self.assertEqual(results[-1]['item']['text'], 'Confirm the date')
                     self.assertNotIn('OLD_CONTEXT_NOT_FOR_STANDUP', json.dumps(requests[1]))
                     self.assertEqual([t['function']['name'] for t in requests[1]['tools']], ['sync_item'])
+                    if shutil.which('bwrap'):
+                        prompt('list', 'list voice', model=True)
+                        keys = [r['id'] for r in results[-1]['items']]
+                        self.assertEqual(keys, ['DS-20261217-BOUNDARY', 'YM-20261217-COHORT-PORTFOLIO'])
+                        for i, key in enumerate(keys):
+                            offset, body = 0, ''
+                            while offset is not None:
+                                prompt(f'detail{i}-{offset}', f'voice detail {key} {offset} please', model=True)
+                                body += results[-1]['text']
+                                offset = results[-1]['next_offset']
+                            self.assertIn('security evidence' if not i else 'first evidence', body)
+                            if i:
+                                self.assertIn('second evidence', body)
                     prompt('follow', 'Why is the date important?', model=True)
                     self.assertEqual(results[-1]['item']['text'], 'Confirm the date')
                     prompt('save', 'Record this decision: Use Monday', model=True)

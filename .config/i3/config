@@ -313,6 +313,9 @@ bindsym XF86AudioPrev exec --no-startup-id playerctl previous
 ## App shortcuts
 # bindsym $mod+w exec --no-startup-id /usr/bin/firefox
 # bindsym $mod+n exec --no-startup-id /usr/bin/thunar
+# Save the selected area immediately on mouse release.
+bindcode --release Ctrl+Shift+13 exec --no-startup-id scrot -s ~/Pictures/Screenshots/Screenshot_%Y-%m-%d_%H-%M-%S.png
+
 # macOS-style Flameshot screenshots.
 # The Mac keyboard remap maps physical Command to Mod1 (not $mod/Mod4).
 # Use keycodes for the number row; release modifiers before capturing.
@@ -639,5 +642,7 @@ bindsym $mod+n exec --no-startup-id "i3-msg 'workspace 2:'; tmux switch-clien
 bindsym $mod+a exec --no-startup-id "i3-msg 'workspace 2:'; tmux switch-client -t agents || tmux new-session -d -s agents && tmux switch-client -t agents"
 bindsym $mod+p exec --no-startup-id "i3-msg 'workspace 2:'; tmux switch-client -t callisto || tmux new-session -d -s callisto && tmux switch-client -t callisto
 bindsym $mod+y exec --no-startup-id "i3-msg 'workspace 2:'; tmux switch-client -t client-yerba-magic || tmux new-session -d -s client-yerba-mate && tmux switch-client -t client-0yerba-mate"
+bindsym $mod+c exec --no-startup-id "i3-msg 'workspace 2:'; tmux has-session -t =client-nodlac-digital-construction 2>/dev/null || tmux new-session -d -s client-nodlac-digital-construction; tmux switch-client -t =client-nodlac-digital-construction"
+bindsym $mod+e exec --no-startup-id "i3-msg 'workspace 2:'; tmux has-session -t =client-speech-23 2>/dev/null || tmux new-session -d -s client-speech-23; tmux switch-client -t =client-speech-23"
 bindsym $mod+g exec --no-startup-id "i3-msg 'workspace 2:'; tmux switch-client -t client-math-games || tmux new-session -d -s client-math-games && tmux switch-client -t client-math-games"
 bindsym $mod+v exec --no-startup-id "i3-msg 'workspace 2:'; tmux switch-client -t client-vidangel || tmux new-session -d -s client-vidangel && tmux switch-client -t client-vidangel"

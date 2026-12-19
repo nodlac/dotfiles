@@ -2,7 +2,7 @@
 """Local, deterministic Sync control plane. No shell dispatch or model polling."""
 import argparse
 import contextlib
-from datetime import datetime, timedelta
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -12,7 +12,7 @@ import shutil
 import sqlite3
 import subprocess
 import time
-from zoneinfo import ZoneInfo
+import tempfile
 
 # Retain the installed runtime directory when this file is linked from dotfiles.
 ROOT = Path(__file__).absolute().parent
@@ -305,6 +305,112 @@ def review_item(id, feedback=''):
     return {'saved': True}
 
 
+def voice_scan(id=None, offset=0):
+    # Never fall back to running the parser with the controller's home, network or credentials.
+    if id is not None:
+        valid_id(id)
+    if type(offset) is not int or not 0 <= offset <= 12_000_000:
+        raise ValueError('invalid offset')
+    script = Path(__file__).resolve().with_name('voice.py')
+    args = ['bwrap', '--unshare-all', '--die-with-parent', '--new-session', '--clearenv',
+            '--ro-bind', '/usr', '/usr', '--proc', '/proc', '--dev', '/dev']
+    for lib in ('/lib', '/lib64'):
+        if Path(lib).exists():
+            args.extend(['--ro-bind', lib, lib])
+    args.extend(['--ro-bind', str(script), '/voice.py', '--ro-bind', str(VAULT), '/vault',
+                 '--remount-ro', '/', '/usr/bin/python3', '-ISB', '/voice.py'])
+    try:
+        proc = subprocess.run(args, input=json.dumps({'id': id, 'offset': offset}), text=True,
+                              capture_output=True, timeout=10, env={'PATH': '/usr/bin:/bin'})
+        if proc.returncode == 0:
+            return json.loads(proc.stdout)
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        pass
+    return {'error': 'voice unavailable: check sandbox, vault and inbox (4 MB limit)', 'items': []}
+
+
+def receipt_map():
+    try:
+        return json.loads((STATE / 'voice-queue.json').read_text())['receipts']
+    except (OSError, ValueError, KeyError):
+        return {}
+
+
+def reconcile_voice():
+    scan = voice_scan()
+    if 'error' in scan:
+        return {'error': scan['error']}
+    old = receipt_map()
+    now = datetime.now(timezone.utc).isoformat()
+    receipts = {}
+    for row in scan['items']:
+        key = row['id']
+        prior = old.get(key, {})
+        if prior.get('version') == row['version'] and prior.get('blocked') == row.get('blocked'):
+            receipts[key] = prior
+        else:
+            receipts[key] = {**row, 'host': os.uname().nodename, 'indexed_at': now,
+                             'status': 'blocked' if row.get('blocked') else 'queued for owner review',
+                             'queue_ref': 'voice:' + key}
+    with tempfile.NamedTemporaryFile(mode='w', dir=STATE, delete=False) as tmp:
+        json.dump({'checked_at': now, 'receipts': receipts}, tmp, indent=2)
+    os.replace(tmp.name, STATE / 'voice-queue.json')
+    return {'indexed': len(receipts), 'blocked': sum('blocked' in r for r in receipts.values())}
+
+
+def voice_complete(id, version, evidence):
+    """Manual CLI only. Closing a review never dispatches work or approves execution."""
+    valid_id(id)
+    if not isinstance(evidence, str) or not 1 <= len(evidence.strip()) <= 1000:
+        raise ValueError('completion evidence required')
+    item = handoff(id)
+    if not item.get('receipt') or item.get('blocked') or item.get('version') != version:
+        raise ValueError('missing, blocked or changed handoff; reconcile and review first')
+    with transaction() as db:
+        db.execute('CREATE TABLE IF NOT EXISTS voice_closed (id TEXT, version TEXT, evidence TEXT, closed TEXT, PRIMARY KEY (id,version))')
+        db.execute('INSERT OR IGNORE INTO voice_closed VALUES (?,?,?,?)',
+                   (id, version, evidence.strip(), datetime.now(timezone.utc).isoformat()))
+    return {'id': id, 'version': version, 'status': 'completed'}
+
+
+def voice_closed():
+    path = STATE / 'state.sqlite'
+    if not path.exists():
+        return {}
+    with contextlib.closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='voice_closed'").fetchone():
+            return {}
+        return {(key, version): {'evidence': evidence, 'closed': closed} for key, version, evidence, closed in
+                db.execute('SELECT id,version,evidence,closed FROM voice_closed')}
+
+
+def handoffs(offset=0):
+    scan = voice_scan()
+    closed = voice_closed()
+    rows = [r for r in scan.pop('items') if r.get('blocked') or (r['id'], r['version']) not in closed]
+    old = receipt_map()
+    page = []
+    for row in rows[offset:offset+20]:
+        prior = old.get(row['id'], {})
+        status = prior.get('status') if prior.get('version') == row['version'] else 'saved; awaiting reconciliation'
+        page.append({k: v for k,v in row.items() if k != 'sources'} | {'status': row.get('blocked') or status})
+    return {**scan, 'total': len(rows), 'items': page, 'next_offset': offset+20 if len(rows)>offset+20 else None}
+
+
+def handoff(id, offset=0):
+    valid_id(id)
+    row = voice_scan(id, offset)
+    prior = receipt_map().get(id, {})
+    if prior.get('version') == row.get('version') and prior:
+        row['receipt'] = {k: prior[k] for k in ('host', 'indexed_at', 'status', 'queue_ref')}
+    completion = voice_closed().get((id, row.get('version')))
+    if completion and not row.get('blocked'):
+        row['completion'] = completion
+        if 'receipt' in row:
+            row['receipt']['status'] = 'completed'
+    return row
+
+
 def standup():
     """Bounded, read-only manual agenda; no model or raw voice transcript ingestion."""
     with transaction() as db:
@@ -324,29 +430,20 @@ def standup():
                 projects.append({'id': 'note:' + a['id'], 'agent': a['id'], 'kind': 'Project update',
                                  'note': a['note'], 'health': 'live' if live(a) else 'stale',
                                  'text': '\n'.join(updates[-3:])[:550]})
-        voice_text, voice_missing = cached_note(db, 'inbox/voice.md')
+    listing = handoffs()
     work = [{'id': 'work:' + a['id'], 'agent': a['agent'], 'kind': 'Assignment',
              'text': f"{a['id']} — {a['status']}" + (': ' + a['result'][:500] if a['result'] else '')}
             for a in assignments]
-    cutoff = (datetime.now(ZoneInfo('America/Denver')).date() - timedelta(days=3)).isoformat()
-    parts = re.split(r'^- (\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}) ## (.+)$', voice_text, flags=re.M)
-    voice = []
-    for day, clock, title, body in reversed(list(zip(parts[1::4], parts[2::4], parts[3::4], parts[4::4]))):
-        if day < cutoff or not body.strip() or 'check-in' in title.lower() or 'keepalive' in title.lower():
-            continue
-        excerpt = body.split('\n## ', 1)[0].strip()[:400]
-        digest = hashlib.sha256(json.dumps([day, clock, title, excerpt]).encode()).hexdigest()
-        voice.append({'id': 'voice:' + digest, 'agent': 'voice-inbox', 'kind': 'Unreconciled voice note',
-                      'note': 'inbox/voice.md', 'text': f'{day} {clock} — {title[:160]}\n{excerpt}'})
-        if len(voice) >= 4:
-            break
-    agenda = owners[:12] + work + voice + projects[:6]
+    voice = [{'id': 'voice:' + r['id'] + ':' + r['version'], 'agent': 'voice-inbox',
+              'kind': 'Voice handoff', 'handoff_id': r['id'], 'note': 'inbox/voice.md',
+              'text': f"{r['captured']} — {r['title']} ({r['status']})"} for r in listing['items'][:4]]
+    agenda = owners[:12] + voice + work + projects[:6]
     for item in agenda:
         item['text'] = ''.join(c for c in item['text'] if c == '\n' or c.isprintable())
     return {'items': agenda[:20], 'remaining_owner_items': max(0, len(owners) - 12),
             'coverage': {'enrolled': len(rows), 'live': sum(live(a) for a in rows),
                          'missing_or_empty_notes': missing, 'calendars': 'not connected',
-                         'voice_inbox': 'unavailable' if voice_missing else 'recent excerpts only; pickup not verified',
+                         'voice_inbox': listing.get('error') or {'total': listing['total'], 'newest': [v['handoff_id'] for v in voice]},
                          'other_hosts': 'not checked'}}
 
 
@@ -394,6 +491,7 @@ def watchdog():
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return {'watchdog': 'already running'}
+        voice_status = reconcile_voice()
         tmux = shutil.which('tmux')
         if not tmux:
             raise RuntimeError('tmux is not on PATH')
@@ -423,12 +521,12 @@ def watchdog():
         snapshot = review()
         (STATE / 'review.json.tmp').write_text(json.dumps(snapshot, indent=2) + '\n')
         (STATE / 'review.json.tmp').replace(STATE / 'review.json')
-        return {'watchdog': action, 'session': 'sync', 'model_tokens': 0, 'agents': len(snapshot['agents'])}
+        return {'watchdog': action, 'voice': voice_status, 'session': 'sync', 'model_tokens': 0, 'agents': len(snapshot['agents'])}
 
 
 def main():
     parser = argparse.ArgumentParser()
-    actions = ('review', 'enroll', 'heartbeat', 'claim', 'report', 'dispatch', 'checkpoint', 'watchdog', 'inbox', 'review_item', 'decisions', 'standup', 'standup_record')
+    actions = ('review', 'enroll', 'heartbeat', 'claim', 'report', 'dispatch', 'checkpoint', 'watchdog', 'inbox', 'review_item', 'decisions', 'standup', 'standup_record', 'handoffs', 'handoff', 'voice_complete')
     parser.add_argument('action', choices=actions)
     parser.add_argument('payload', nargs='?', default='{}')
     args = parser.parse_args()
