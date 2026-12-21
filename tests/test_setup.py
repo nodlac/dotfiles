@@ -28,7 +28,8 @@ BASE_ENV = {
 
 def run(args, env, **kwargs):
     return subprocess.run(args, env=env, text=True, stdout=subprocess.PIPE,
-                          stderr=subprocess.PIPE, timeout=60, **kwargs)
+                          stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+                          start_new_session=True, timeout=60, **kwargs)
 
 
 def tmux_runtime_env(env, library_path=None):
